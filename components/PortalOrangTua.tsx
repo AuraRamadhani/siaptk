@@ -47,6 +47,7 @@ import { useToast } from "@/components/Toast";
 import Paginasi, { usePaginasi } from "@/components/Paginasi";
 import { useDialog } from "@/components/Dialog";
 import KuitansiDigitalModal, { DataKuitansi } from "@/components/KuitansiDigitalModal";
+import ModalDaftarUlangOrangTua from "@/components/ModalDaftarUlangOrangTua";
 
 interface ParentViewProps {
     childrenData: any[];
@@ -155,6 +156,12 @@ const InfoRekeningSekolah = () => {
     );
 };
 
+const isSudahTkB = (groupStr?: string | null): boolean => {
+    const g = (groupStr || '').toLowerCase().trim();
+    if (!g || g.includes('bermain') || g.includes('kb')) return false;
+    return g.includes('tk b') || g.includes('tk-b') || /\bkelompok\s*b\b/i.test(g);
+};
+
 export default function PortalOrangTua({
     activeChildId,
     setActiveChildId,
@@ -234,6 +241,9 @@ export default function PortalOrangTua({
     const [editPekerjaanAyah, setEditPekerjaanAyah] = useState<string>("");
     const [editPekerjaanIbu, setEditPekerjaanIbu] = useState<string>("");
     const [savingAlamat, setSavingAlamat] = useState<boolean>(false);
+
+    // State Modal Daftar Ulang / Lanjut Kelas
+    const [daftarUlangChild, setDaftarUlangChild] = useState<any | null>(null);
 
     // State pelacakan notifikasi tab yang sudah dibuka / dilihat
     const [seenTabs, setSeenTabs] = useState<string[]>([]);
@@ -389,19 +399,23 @@ export default function PortalOrangTua({
         }
     };
 
-    // Ambil data keluarga pemilik sesi dari database
+    // Ambil data keluarga pemilik sesi dari database & status daftar ulang
     const fetchFamilyData = () => {
-        fetch("/api/keluarga")
-            .then((res) => res.json())
-            .then((result) => {
+        Promise.all([
+            fetch("/api/keluarga").then((res) => res.json()),
+            fetch("/api/daftar-ulang").then((res) => res.json()).catch(() => ({ success: false, data: { pengajuan: [] } })),
+        ])
+            .then(([result, duResult]) => {
                 if (result.success && result.data) {
                     setKeluarga(result.data);
                     const daftarAnak = result.data.anak || [];
+                    const pengajuanList = duResult.success && duResult.data?.pengajuan ? duResult.data.pengajuan : [];
 
                     const formattedChildren = daftarAnak.map((ch: any) => {
                         const berkasObj = Array.isArray(ch.berkasAnak) ? ch.berkasAnak[0] : ch.berkasAnak;
                         const kelompokUsia = tentukanKelompokDariTglLahir(ch.tglLahir);
                         const namaKelompok = ch.riwayatKelompok?.[0]?.kelompok?.nama || kelompokUsia?.nama || "Belum Dikelompokkan";
+                        const pengajuanLanjut = pengajuanList.find((p: any) => p.idAnak === ch.idAnak);
 
                         const laporanDb = (ch.laporanMingguan || []).map((lap: any) => {
                             let detail = null;
@@ -454,6 +468,8 @@ export default function PortalOrangTua({
                             nik: ch.nik,
                             gender: ch.jenisKelamin === "P" ? "Perempuan" : "Laki-laki",
                             group: namaKelompok,
+                            tglLahir: ch.tglLahir,
+                            pengajuanLanjut,
                             birthDate: new Date(ch.tglLahir).toLocaleDateString("id-ID", {
                                 day: "numeric",
                                 month: "long",
@@ -725,18 +741,21 @@ export default function PortalOrangTua({
         }
     };
 
-    // Kirim pembayaran khusus biaya pendaftaran (Transfer / Onsite)
+    // Kirim pembayaran khusus biaya pendaftaran / daftar ulang (Transfer / Onsite)
     const handleKirimPembayaranPendaftaran = async () => {
         if (!targetPendaftaranAnak) return;
-        const tagihanPendaftaran = targetPendaftaranAnak.tagihan?.find((t: any) => t.jenis === "PENDAFTARAN");
-        if (!tagihanPendaftaran) {
-            toast.warning("Tagihan pendaftaran anak belum ditemukan.");
+        const isDaftarUlang = Boolean((targetPendaftaranAnak as any).isDaftarUlang);
+        const tagihanTarget = targetPendaftaranAnak.tagihan?.find(
+            (t: any) => isDaftarUlang ? t.jenis === "DAFTAR_ULANG" : t.jenis === "PENDAFTARAN"
+        ) || targetPendaftaranAnak.tagihan?.[0];
+        if (!tagihanTarget) {
+            toast.warning(`Tagihan ${isDaftarUlang ? "daftar ulang" : "pendaftaran"} anak belum ditemukan.`);
             return;
         }
 
         if (modePendaftaranBayar === "TRANSFER") {
             if (!buktiPendaftaran) {
-                toast.warning("Silakan unggah bukti transfer pendaftaran terlebih dahulu.");
+                toast.warning(`Silakan unggah bukti transfer ${isDaftarUlang ? "daftar ulang" : "pendaftaran"} terlebih dahulu.`);
                 return;
             }
             setIsSubmitting(true);
@@ -744,12 +763,12 @@ export default function PortalOrangTua({
                 const fd = new FormData();
                 fd.append("metode", "TRANSFER");
                 fd.append("buktiTransfer", buktiPendaftaran);
-                const res = await fetch(`/api/tagihan/${tagihanPendaftaran.idTagihan}/bayar`, {
+                const res = await fetch(`/api/tagihan/${tagihanTarget.idTagihan}/bayar`, {
                     method: "POST",
                     body: fd,
                 }).then((r) => r.json());
                 if (res.success) {
-                    toast.success("Bukti pembayaran pendaftaran berhasil dikirim! Menunggu verifikasi bendahara.");
+                    toast.success(`Bukti pembayaran ${isDaftarUlang ? "daftar ulang" : "pendaftaran"} berhasil dikirim! Menunggu verifikasi bendahara.`);
                     setShowPendaftaranModal(false);
                     setBuktiPendaftaran(null);
                     setTargetPendaftaranAnak(null);
@@ -1438,6 +1457,40 @@ export default function PortalOrangTua({
                                                             {ch.status}
                                                             {ch.alasanPenolakan && " (Ditolak)"}
                                                         </span>
+                                                        {ch.pengajuanLanjut && (
+                                                            <div className="mt-1.5 space-y-0.5">
+                                                                {ch.pengajuanLanjut.status === "MENUNGGU_VERIFIKASI_KEPALA_SEKOLAH" && (
+                                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-[9.5px] font-bold">
+                                                                        <Clock className="w-2.5 h-2.5 text-amber-600" />
+                                                                        <span>Lanjut ke {ch.pengajuanLanjut.kelompokTujuan?.nama}: Menunggu Kepsek</span>
+                                                                    </span>
+                                                                )}
+                                                                {ch.pengajuanLanjut.status === "DISETUJUI_KEPALA_SEKOLAH" && (
+                                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-50 border border-blue-200 text-blue-800 text-[9.5px] font-bold">
+                                                                        <CheckCircle2 className="w-2.5 h-2.5 text-blue-600" />
+                                                                        <span>Lanjut {ch.pengajuanLanjut.kelompokTujuan?.nama}: Disetujui Kepsek (Menunggu Tagihan)</span>
+                                                                    </span>
+                                                                )}
+                                                                {ch.pengajuanLanjut.status === "MENUNGGU_PEMBAYARAN" && (
+                                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-indigo-50 border border-indigo-200 text-indigo-800 text-[9.5px] font-bold">
+                                                                        <Receipt className="w-2.5 h-2.5 text-indigo-600" />
+                                                                        <span>Tagihan Daftar Ulang: Rp {Number(ch.pengajuanLanjut.tagihan?.nominal || 0).toLocaleString('id-ID')}</span>
+                                                                    </span>
+                                                                )}
+                                                                {ch.pengajuanLanjut.status === "LUNAS" && (
+                                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 border border-emerald-200 text-emerald-800 text-[9.5px] font-bold">
+                                                                        <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" />
+                                                                        <span>Lunas di {ch.pengajuanLanjut.kelompokTujuan?.nama} ({ch.pengajuanLanjut.tahunAjaran?.periode})</span>
+                                                                    </span>
+                                                                )}
+                                                                {ch.pengajuanLanjut.status === "DITOLAK" && (
+                                                                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-50 border border-rose-200 text-rose-700 text-[9.5px] font-bold">
+                                                                        <AlertCircle className="w-2.5 h-2.5 text-rose-600" />
+                                                                        <span>Ditolak Kepsek ({ch.pengajuanLanjut.catatanPenolakan || 'Syarat belum sesuai'})</span>
+                                                                    </span>
+                                                                )}
+                                                            </div>
+                                                        )}
                                                     </td>
                                                     <td className="p-5">
                                                         <div className="space-y-1.5">
@@ -1566,25 +1619,17 @@ export default function PortalOrangTua({
                                                                     </button>
                                                                 )}
                                                             </div>
-                                                        ) : !ch.deadlineBayar || (ch.statusBerkasVerifikasi !== "DIVERIFIKASI" && !ch.pengecualianBerkas) ? (
-                                                            // Belum ditetapkan diterima: belum ada tagihan yang boleh dibayar.
+                                                        ) : (ch.statusBerkasVerifikasi !== "DIVERIFIKASI" && !ch.pengecualianBerkas) ? (
+                                                            // Belum diverifikasi kepala sekolah: pembayaran belum dibuka
                                                             <div className="flex flex-col gap-1">
                                                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-100 text-slate-600 font-semibold text-[10px] w-fit">
                                                                     <Clock className="w-3 h-3 text-slate-500" />
-                                                                    <span>
-                                                                        {!ch.deadlineBayar
-                                                                            ? "Menunggu Keputusan Penerimaan"
-                                                                            : "Berkas Belum Diverifikasi"}
-                                                                    </span>
+                                                                    <span>Menunggu Verifikasi Berkas</span>
                                                                 </span>
                                                                 <span className="text-[10px] text-slate-500">
-                                                                    {!ch.deadlineBayar
-                                                                        ? statusBerkas !== "DIVERIFIKASI"
-                                                                            ? berkasTerkirim
-                                                                                ? "Berkas sudah diunggah, menunggu diperiksa kepala sekolah"
-                                                                                : "Unggah Akta, Foto, dan KIA agar berkas dapat diperiksa"
-                                                                            : "Berkas sudah disetujui. Menunggu kepala sekolah menetapkan penerimaan"
-                                                                        : "Berkas persyaratan belum diverifikasi. Hubungi sekolah agar pembayaran dapat dibuka"}
+                                                                    {berkasTerkirim
+                                                                        ? "Berkas sudah diunggah, menunggu diperiksa kepala sekolah"
+                                                                        : "Unggah Akta, Foto, dan KIA agar pendaftaran dapat diperiksa"}
                                                                 </span>
                                                             </div>
                                                         ) : (
@@ -1604,24 +1649,96 @@ export default function PortalOrangTua({
                                                                     <CreditCard className="w-3.5 h-3.5" />
                                                                     <span>Bayar Pendaftaran</span>
                                                                 </button>
-                                                                <span className="text-[10px] text-amber-700">
-                                                                    Batas bayar: {ch.deadlineBayar}
-                                                                </span>
+                                                                {ch.deadlineBayar && (
+                                                                    <span className="text-[10px] text-amber-700">
+                                                                        Batas bayar: {ch.deadlineBayar}
+                                                                    </span>
+                                                                )}
                                                             </div>
                                                         )}
                                                     </td>
                                                     <td className="p-5 text-right">
-                                                        <button
-                                                            onClick={() => {
-                                                                setActiveChildId(ch.id);
-                                                                setDetailChildId(ch.id);
-                                                                setActiveTab("child_detail");
-                                                                window.scrollTo({ top: 0, behavior: "smooth" });
-                                                            }}
-                                                            className="px-4 py-2 rounded-xl font-semibold text-[11px] transition cursor-pointer bg-[#095c51] hover:bg-[#074840] text-white"
-                                                        >
-                                                            Pilih
-                                                        </button>
+                                                        <div className="flex flex-col items-end gap-1.5">
+                                                            <button
+                                                                onClick={() => {
+                                                                    setActiveChildId(ch.id);
+                                                                    setDetailChildId(ch.id);
+                                                                    setActiveTab("child_detail");
+                                                                    window.scrollTo({ top: 0, behavior: "smooth" });
+                                                                }}
+                                                                className="px-3.5 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer bg-[#095c51] hover:bg-[#074840] text-white"
+                                                            >
+                                                                Detail
+                                                            </button>
+
+                                                            {/* Tombol Bayar Daftar Ulang jika tagihan sudah terbit */}
+                                                            {ch.pengajuanLanjut?.status === "MENUNGGU_PEMBAYARAN" && ch.pengajuanLanjut.tagihan && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => {
+                                                                        const tagihanDU = ch.pengajuanLanjut.tagihan;
+                                                                        setTargetPendaftaranAnak({
+                                                                            ...ch,
+                                                                            tagihan: [tagihanDU],
+                                                                            deadlineBayar: new Date().toLocaleDateString('id-ID'),
+                                                                            statusBerkasVerifikasi: 'DIVERIFIKASI',
+                                                                            isDaftarUlang: true,
+                                                                        });
+                                                                        setModePendaftaranBayar("TRANSFER");
+                                                                        setShowPendaftaranModal(true);
+                                                                    }}
+                                                                    className="px-3 py-1.5 bg-[#fbbf24] hover:bg-[#f59e0b] text-slate-900 rounded-xl font-bold text-[11px] transition shadow-xs flex items-center gap-1 cursor-pointer"
+                                                                >
+                                                                    <CreditCard className="w-3.5 h-3.5" />
+                                                                    <span>Bayar Daftar Ulang</span>
+                                                                </button>
+                                                            )}
+
+                                                            {/* Menunggu Verifikasi Kepala Sekolah */}
+                                                            {ch.pengajuanLanjut?.status === "MENUNGGU_VERIFIKASI_KEPALA_SEKOLAH" && (
+                                                                <div className="flex flex-col items-end gap-0.5">
+                                                                    <span className="px-2.5 py-1 bg-amber-50 text-amber-800 border border-amber-200 rounded-xl font-bold text-[10px] flex items-center gap-1">
+                                                                        <Clock className="w-3 h-3 text-amber-600" />
+                                                                        <span>Menunggu Verifikasi Kepsek</span>
+                                                                    </span>
+                                                                    <span className="text-[9px] text-slate-400">
+                                                                        {ch.pengajuanLanjut.jalur === 'Onsite'
+                                                                            ? 'Jalur Onsite (bayar langsung di sekolah)'
+                                                                            : 'Belum bisa bayar sebelum disetujui'}
+                                                                    </span>
+                                                                </div>
+                                                            )}
+
+                                                            {/* Disetujui Kepala Sekolah (Menunggu Terbit Tagihan Bendahara) */}
+                                                            {ch.pengajuanLanjut?.status === "DISETUJUI_KEPALA_SEKOLAH" && (
+                                                                <div className="flex flex-col items-end gap-0.5">
+                                                                    <span className="px-2.5 py-1 bg-blue-50 text-blue-800 border border-blue-200 rounded-xl font-bold text-[10px] flex items-center gap-1">
+                                                                        <CheckCircle2 className="w-3 h-3 text-blue-600" />
+                                                                        <span>Disetujui Kepsek</span>
+                                                                    </span>
+                                                                    <span className="text-[9px] text-blue-600">
+                                                                        Menunggu tagihan terbit
+                                                                    </span>
+                                                                </div>
+                                                            )}
+
+                                                            {/* Jika sudah TK B: tidak bisa daftar ulang lagi */}
+                                                            {ch.status === "Aktif" && isSudahTkB(ch.group) ? (
+                                                                <span className="px-2.5 py-1 bg-purple-50 text-purple-700 border border-purple-200 rounded-xl font-bold text-[10px]">
+                                                                    TK B (Persiapan Kelulusan)
+                                                                </span>
+                                                            ) : ch.status === "Aktif" && (!ch.pengajuanLanjut || ch.pengajuanLanjut.status === "DITOLAK" || ch.pengajuanLanjut.status === "LUNAS") && (
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setDaftarUlangChild(ch)}
+                                                                    className="px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl font-bold text-[11px] transition shadow-xs flex items-center gap-1 cursor-pointer"
+                                                                    title="Ajukan lanjut ke kelompok berikutnya"
+                                                                >
+                                                                    <GraduationCap className="w-3.5 h-3.5 text-emerald-600" />
+                                                                    <span>Lanjut Kelas</span>
+                                                                </button>
+                                                            )}
+                                                        </div>
                                                     </td>
                                                 </tr>
                                                 );
@@ -1697,6 +1814,65 @@ export default function PortalOrangTua({
                                         <ArrowLeft className="w-4 h-4 text-[#095c51]" />
                                         <span>Kembali ke Daftar Anak</span>
                                     </button>
+
+                                    {/* Tombol Bayar Daftar Ulang jika tagihan sudah terbit */}
+                                    {detailChild.pengajuanLanjut?.status === "MENUNGGU_PEMBAYARAN" && detailChild.pengajuanLanjut.tagihan && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                const tagihanDU = detailChild.pengajuanLanjut.tagihan;
+                                                setTargetPendaftaranAnak({
+                                                    ...detailChild,
+                                                    tagihan: [tagihanDU],
+                                                    deadlineBayar: new Date().toLocaleDateString('id-ID'),
+                                                    statusBerkasVerifikasi: 'DIVERIFIKASI',
+                                                    isDaftarUlang: true,
+                                                });
+                                                setModePendaftaranBayar("TRANSFER");
+                                                setShowPendaftaranModal(true);
+                                            }}
+                                            className="px-4 py-2.5 bg-[#fbbf24] hover:bg-[#f59e0b] text-slate-900 rounded-xl font-bold text-xs transition shadow-xs flex items-center gap-2 cursor-pointer"
+                                        >
+                                            <CreditCard className="w-4 h-4" />
+                                            <span>Bayar Daftar Ulang</span>
+                                        </button>
+                                    )}
+
+                                    {detailChild.pengajuanLanjut?.status === "MENUNGGU_VERIFIKASI_KEPALA_SEKOLAH" && (
+                                        <div className="flex flex-col items-end gap-0.5">
+                                            <span className="px-3 py-1.5 bg-amber-50 text-amber-800 border border-amber-200 rounded-xl font-bold text-xs flex items-center gap-1.5">
+                                                <Clock className="w-4 h-4 text-amber-600" />
+                                                <span>Daftar Ulang: Menunggu Verifikasi Kepsek</span>
+                                            </span>
+                                            <span className="text-[10px] text-slate-400">
+                                                {detailChild.pengajuanLanjut.jalur === 'Onsite'
+                                                    ? 'Jalur Onsite (pembayaran langsung di sekolah)'
+                                                    : 'Belum bisa bayar sebelum diverifikasi kepala sekolah'}
+                                            </span>
+                                        </div>
+                                    )}
+
+                                    {detailChild.pengajuanLanjut?.status === "DISETUJUI_KEPALA_SEKOLAH" && (
+                                        <span className="px-3 py-1.5 bg-blue-50 text-blue-800 border border-blue-200 rounded-xl font-bold text-xs flex items-center gap-1.5">
+                                            <CheckCircle2 className="w-4 h-4 text-blue-600" />
+                                            <span>Disetujui Kepsek — Menunggu Tagihan Bendahara</span>
+                                        </span>
+                                    )}
+
+                                    {detailChild.status === "Aktif" && isSudahTkB(detailChild.group) ? (
+                                        <span className="px-3.5 py-2 bg-purple-50 text-purple-700 border border-purple-200 rounded-xl text-xs font-bold">
+                                            Jenjang Tertinggi (TK B) — Persiapan Kelulusan
+                                        </span>
+                                    ) : detailChild.status === "Aktif" && (!detailChild.pengajuanLanjut || detailChild.pengajuanLanjut.status === "DITOLAK" || detailChild.pengajuanLanjut.status === "LUNAS") && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setDaftarUlangChild(detailChild)}
+                                            className="px-4 py-2.5 bg-[#095c51] hover:bg-[#074840] text-white rounded-xl text-xs font-bold transition shadow-xs flex items-center gap-2 cursor-pointer"
+                                        >
+                                            <GraduationCap className="w-4 h-4 text-emerald-300" />
+                                            <span>Daftar Ulang / Lanjut Kelas</span>
+                                        </button>
+                                    )}
                                 </div>
 
                                 <div className="bg-white rounded-3xl border border-slate-200 shadow-sm overflow-hidden">
@@ -1817,13 +1993,9 @@ export default function PortalOrangTua({
                                                                 <span className="px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-800 font-bold text-[10px]">
                                                                     Menunggu Verifikasi Bendahara
                                                                 </span>
-                                                            ) : !detailChild.deadlineBayar ? (
-                                                                <span className="text-slate-500 font-medium text-[11px]">
-                                                                    Menunggu keputusan penerimaan kepala sekolah
-                                                                </span>
                                                             ) : detailChild.statusBerkasVerifikasi !== "DIVERIFIKASI" && !detailChild.pengecualianBerkas ? (
                                                                 <span className="text-amber-700 font-medium text-[11px]">
-                                                                    Berkas persyaratan belum diverifikasi. Hubungi sekolah agar pembayaran dapat dibuka.
+                                                                    Berkas persyaratan belum diverifikasi oleh kepala sekolah.
                                                                 </span>
                                                             ) : (
                                                                 <button
@@ -3423,16 +3595,18 @@ export default function PortalOrangTua({
                         </div>
                     )}
 
-                    {/* MODAL BAYAR BIAYA PENDAFTARAN (KHUSUS DI MENU ANAK & PENDAFTARAN) */}
+                    {/* MODAL BAYAR BIAYA PENDAFTARAN / DAFTAR ULANG (KHUSUS DI MENU ANAK & PENDAFTARAN) */}
                     {showPendaftaranModal && targetPendaftaranAnak && (() => {
-                        // Pengaman tambahan: jangan pernah membuka pembayaran pendaftaran
-                        // bila anak belum ditetapkan diterima oleh kepala sekolah.
-                        if (!targetPendaftaranAnak.deadlineBayar) {
+                        const isDaftarUlang = Boolean((targetPendaftaranAnak as any).isDaftarUlang);
+                        const berkasSah = targetPendaftaranAnak.statusBerkasVerifikasi === "DIVERIFIKASI" || Boolean(targetPendaftaranAnak.pengecualianBerkas);
+                        if (!isDaftarUlang && !berkasSah) {
                             return null;
                         }
-                        const tagihanPendaftaran = (targetPendaftaranAnak.tagihan || []).find((t: any) => t.jenis === "PENDAFTARAN");
-                        const nominalAsli = tagihanPendaftaran ? Number(tagihanPendaftaran.nominal) : 1570000;
-                        const diskon = tagihanPendaftaran ? Number(tagihanPendaftaran.diskon || 0) : 0;
+                        const tagihanTarget = (targetPendaftaranAnak.tagihan || []).find(
+                            (t: any) => isDaftarUlang ? t.jenis === "DAFTAR_ULANG" : t.jenis === "PENDAFTARAN"
+                        ) || targetPendaftaranAnak.tagihan?.[0];
+                        const nominalAsli = tagihanTarget ? Number(tagihanTarget.nominal) : 1570000;
+                        const diskon = tagihanTarget ? Number(tagihanTarget.diskon || 0) : 0;
                         const totalBayar = Math.max(0, nominalAsli - diskon);
 
                         return (
@@ -3440,8 +3614,10 @@ export default function PortalOrangTua({
                             <div className="bg-white rounded-3xl w-full max-w-xl p-6 shadow-2xl border border-slate-100 relative max-h-[90vh] overflow-y-auto space-y-5">
                                 <div className="flex justify-between items-center border-b border-slate-100 pb-4">
                                     <div>
-                                        <h2 className="text-base font-bold text-slate-900">Pembayaran Biaya Pendaftaran</h2>
-                                        <p className="text-xs text-slate-500 mt-0.5">Calon Siswa: <span className="font-bold text-slate-800">{targetPendaftaranAnak.name}</span></p>
+                                        <h2 className="text-base font-bold text-slate-900">
+                                            {isDaftarUlang ? "Pembayaran Biaya Daftar Ulang (Lanjut Kelompok)" : "Pembayaran Biaya Pendaftaran"}
+                                        </h2>
+                                        <p className="text-xs text-slate-500 mt-0.5">Siswa: <span className="font-bold text-slate-800">{targetPendaftaranAnak.name}</span></p>
                                     </div>
                                     <button
                                         onClick={() => { setShowPendaftaranModal(false); setBuktiPendaftaran(null); setTargetPendaftaranAnak(null); }}
@@ -3451,10 +3627,10 @@ export default function PortalOrangTua({
                                     </button>
                                 </div>
 
-                                {/* Rincian Biaya Pendaftaran */}
+                                {/* Rincian Biaya */}
                                 <div className="p-4 bg-teal-50/70 border border-teal-200 rounded-2xl space-y-2 text-xs">
                                     <div className="flex justify-between text-slate-600">
-                                        <span>Biaya Formulir &amp; Pendaftaran:</span>
+                                        <span>{isDaftarUlang ? "Biaya Daftar Ulang (Lanjut Kelompok):" : "Biaya Formulir & Pendaftaran:"}</span>
                                         <span>Rp {nominalAsli.toLocaleString("id-ID")}</span>
                                     </div>
                                     {diskon > 0 && (
@@ -3501,7 +3677,7 @@ export default function PortalOrangTua({
 
                                         <div>
                                             <label className="block text-xs font-semibold text-slate-700 mb-1.5">
-                                                Unggah Bukti Transfer Pendaftaran *
+                                                Unggah Bukti Transfer {isDaftarUlang ? "Daftar Ulang" : "Pendaftaran"} *
                                             </label>
                                             <input
                                                 type="file"
@@ -4047,6 +4223,18 @@ export default function PortalOrangTua({
                     <KuitansiDigitalModal
                         data={kuitansiAktif}
                         onClose={() => setKuitansiAktif(null)}
+                    />
+
+                    {/* Modal Daftar Ulang / Lanjut Kelas */}
+                    <ModalDaftarUlangOrangTua
+                        open={Boolean(daftarUlangChild)}
+                        onClose={() => setDaftarUlangChild(null)}
+                        child={daftarUlangChild}
+                        onSuccess={() => {
+                            toast.success("Pengajuan daftar ulang berhasil dikirim ke Kepala Sekolah!");
+                            fetchFamilyData();
+                            fetchNotifikasi();
+                        }}
                     />
                 </main>
             </div>

@@ -5,6 +5,7 @@ type DbClient = PrismaClient | Prisma.TransactionClient;
 
 export const BIAYA_PENDAFTARAN_STANDAR = 1570000;
 export const DEFAULT_TARIF_SPP = 350000;
+export const DEFAULT_TARIF_DAFTAR_ULANG = 650000;
 
 export const NAMA_BULAN: Record<number, string> = {
   1: 'Januari',
@@ -107,6 +108,64 @@ export async function simpanTarifSpp(db: DbClient, nominal: number): Promise<num
 }
 
 /**
+ * Mengambil nominal tarif Daftar Ulang / Lanjut Kelompok dinamis yang disimpan oleh Bendahara.
+ */
+export async function ambilTarifDaftarUlang(db: DbClient): Promise<number> {
+  try {
+    if ((db as any).pengaturan) {
+      const row = await (db as any).pengaturan.findUnique({
+        where: { kunci: 'TARIF_DAFTAR_ULANG_DEFAULT' },
+      });
+      if (row && Number(row.nilai) > 0) {
+        return Number(row.nilai);
+      }
+    } else {
+      const rows: any = await (db as any).$queryRawUnsafe(
+        "SELECT nilai FROM pengaturan WHERE kunci = 'TARIF_DAFTAR_ULANG_DEFAULT' LIMIT 1"
+      );
+      if (rows && rows.length > 0 && Number(rows[0].nilai) > 0) {
+        return Number(rows[0].nilai);
+      }
+    }
+  } catch (err) {
+    console.error('Gagal membaca tarif Daftar Ulang dari pengaturan:', err);
+  }
+  return DEFAULT_TARIF_DAFTAR_ULANG;
+}
+
+/**
+ * Menyimpan nominal tarif Daftar Ulang / Lanjut Kelompok dinamis oleh Bendahara.
+ */
+export async function simpanTarifDaftarUlang(db: DbClient, nominal: number): Promise<number> {
+  const tarif = Math.max(0, Math.round(nominal));
+  try {
+    if ((db as any).pengaturan) {
+      await (db as any).pengaturan.upsert({
+        where: { kunci: 'TARIF_DAFTAR_ULANG_DEFAULT' },
+        create: {
+          kunci: 'TARIF_DAFTAR_ULANG_DEFAULT',
+          nilai: String(tarif),
+          keterangan: 'Tarif standar Daftar Ulang / Lanjut Kelompok yang diatur oleh Bendahara',
+        },
+        update: {
+          nilai: String(tarif),
+        },
+      });
+    } else {
+      await (db as any).$executeRawUnsafe(
+        "INSERT INTO pengaturan (kunci, nilai, keterangan, updated_at) VALUES ('TARIF_DAFTAR_ULANG_DEFAULT', ?, 'Tarif standar Daftar Ulang / Lanjut Kelompok yang diatur oleh Bendahara', NOW()) ON DUPLICATE KEY UPDATE nilai = ?, updated_at = NOW()",
+        String(tarif),
+        String(tarif)
+      );
+    }
+  } catch (err) {
+    console.error('Gagal menyimpan tarif Daftar Ulang:', err);
+    throw err;
+  }
+  return tarif;
+}
+
+/**
  * Memastikan calon siswa memiliki tagihan biaya pendaftaran awal (Rp1.570.000
  * dikurangi diskon gelombang periode pendaftaran jika berlaku).
  */
@@ -128,6 +187,29 @@ export async function buatTagihanPendaftaran(
       bulan: null,
       nominal: BIAYA_PENDAFTARAN_STANDAR,
       diskon,
+      status: 'BELUM_BAYAR',
+    },
+  });
+}
+
+/**
+ * Menerbitkan tagihan Daftar Ulang / Lanjut Kelompok dengan nominal dinamis
+ */
+export async function buatTagihanDaftarUlang(
+  db: DbClient,
+  idAnak: string,
+  nominalKustom?: number
+) {
+  const tarif = nominalKustom !== undefined && nominalKustom > 0
+    ? Math.round(nominalKustom)
+    : await ambilTarifDaftarUlang(db);
+
+  return db.tagihan.create({
+    data: {
+      idAnak,
+      jenis: 'DAFTAR_ULANG',
+      nominal: tarif,
+      diskon: 0,
       status: 'BELUM_BAYAR',
     },
   });

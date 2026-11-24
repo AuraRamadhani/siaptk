@@ -9,7 +9,7 @@ if (!connectionString) {
 
 const databaseUrl = new URL(connectionString);
 
-const PRISMA_VERSION = "2026-11-19-v3";
+const PRISMA_VERSION = "2026-11-24-v1";
 
 const globalForPrisma = globalThis as unknown as {
   prisma: PrismaClient | undefined;

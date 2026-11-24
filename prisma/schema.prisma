@@ -85,11 +85,13 @@ model BookingKunjungan {
 }
 
 model Kelompok {
-  idKelompok      String            @id @default(uuid()) @map("id_kelompok")
-  nama            String
-  usiaMin         Int               @map("usia_min")
-  usiaMaks        Int               @map("usia_maks")
-  riwayatKelompok RiwayatKelompok[]
+  idKelompok                   String                    @id @default(uuid()) @map("id_kelompok")
+  nama                         String
+  usiaMin                      Int                       @map("usia_min")
+  usiaMaks                     Int                       @map("usia_maks")
+  riwayatKelompok              RiwayatKelompok[]
+  pengajuanLanjutKelompokAsal   PengajuanLanjutKelompok[] @relation("PengajuanKelompokAsal")
+  pengajuanLanjutKelompokTujuan PengajuanLanjutKelompok[] @relation("PengajuanKelompokTujuan")
 
   @@map("kelompok")
 }
@@ -113,6 +115,7 @@ model Anak {
   rekeningTabungan RekeningTabungan?
   riwayatKelompok  RiwayatKelompok[]
   tagihan          Tagihan[]
+  pengajuanLanjutKelompok PengajuanLanjutKelompok[]
 
   @@index([idKeluarga])
   @@map("anak")
@@ -138,6 +141,7 @@ model TahunAjaran {
   /// Kosong = pakai acuan bawaan sistem.
   tanggalAcuan    DateTime?         @map("tanggal_acuan") @db.Date
   riwayatKelompok RiwayatKelompok[]
+  pengajuanLanjutKelompok PengajuanLanjutKelompok[]
 
   @@map("tahun_ajaran")
 }
@@ -165,11 +169,39 @@ model Tagihan {
   nominal       Decimal       @db.Decimal(12, 2)
   diskon        Decimal       @default(0.00) @db.Decimal(12, 2)
   status        StatusTagihan @default(BELUM_BAYAR)
-  pembayaran    Pembayaran[]
-  anak          Anak          @relation(fields: [idAnak], references: [idAnak], onDelete: Cascade)
+  pembayaran              Pembayaran[]
+  anak                    Anak                     @relation(fields: [idAnak], references: [idAnak], onDelete: Cascade)
+  pengajuanLanjutKelompok PengajuanLanjutKelompok?
 
   @@index([idAnak])
   @@map("tagihan")
+}
+
+model PengajuanLanjutKelompok {
+  idPengajuan        String            @id @default(uuid()) @map("id_pengajuan")
+  idAnak             String            @map("id_anak")
+  idKelompokAsal     String?           @map("id_kelompok_asal")
+  idKelompokTujuan   String            @map("id_kelompok_tujuan")
+  idTahunAjaran      String            @map("id_tahun_ajaran")
+  idTagihan          String?           @unique @map("id_tagihan")
+  jalur              String            @default("Daring")
+  catatanOrangTua    String?           @map("catatan_orang_tua") @db.Text
+  catatanPenolakan   String?           @map("catatan_penolakan") @db.Text
+  status             StatusDaftarUlang @default(MENUNGGU_VERIFIKASI_KEPALA_SEKOLAH)
+  diverifikasiOleh   String?           @map("diverifikasi_oleh")
+  tglVerifikasi      DateTime?         @map("tgl_verifikasi")
+  createdAt          DateTime          @default(now()) @map("created_at")
+  updatedAt          DateTime          @updatedAt @map("updated_at")
+
+  anak               Anak              @relation(fields: [idAnak], references: [idAnak], onDelete: Cascade)
+  kelompokAsal       Kelompok?         @relation("PengajuanKelompokAsal", fields: [idKelompokAsal], references: [idKelompok], onDelete: SetNull)
+  kelompokTujuan     Kelompok          @relation("PengajuanKelompokTujuan", fields: [idKelompokTujuan], references: [idKelompok], onDelete: Cascade)
+  tahunAjaran        TahunAjaran       @relation(fields: [idTahunAjaran], references: [idTahunAjaran], onDelete: Cascade)
+  tagihan            Tagihan?          @relation(fields: [idTagihan], references: [idTagihan], onDelete: SetNull)
+
+  @@index([idAnak])
+  @@index([status])
+  @@map("pengajuan_lanjut_kelompok")
 }
 
 model RekeningTabungan {
@@ -307,9 +339,18 @@ enum StatusAnak {
   PINDAH
 }
 
+enum StatusDaftarUlang {
+  MENUNGGU_VERIFIKASI_KEPALA_SEKOLAH
+  DISETUJUI_KEPALA_SEKOLAH
+  MENUNGGU_PEMBAYARAN
+  LUNAS
+  DITOLAK
+}
+
 enum JenisTagihan {
   SPP
   PENDAFTARAN
+  DAFTAR_ULANG
 }
 
 enum StatusTagihan {
@@ -345,6 +386,9 @@ enum TipeNotifikasi {
   BOOKING_DIKONFIRMASI
   BOOKING_DIBATALKAN
   SALDO_TABUNGAN_BERUBAH
+  PENGAJUAN_DAFTAR_ULANG
+  DAFTAR_ULANG_DISETUJUI
+  DAFTAR_ULANG_DITOLAK
 }
 
 model Pengaturan {

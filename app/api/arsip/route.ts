@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sesiSekarang } from '@/lib/sesi';
+import { hitungDeadline } from '@/lib/pendaftaran';
+import { buatTagihanPendaftaran } from '@/lib/tagihan';
 
 
 const STAF = ['KEPALA_SEKOLAH', 'BENDAHARA', 'GURU', 'SUPER_ADMIN'];
@@ -40,14 +42,14 @@ export async function GET(request: Request) {
     }
 
     // ?perluVerifikasi=1 -> hanya berkas yang benar-benar menunggu diperiksa:
-    // sudah diunggah isinya (akta/foto/kia) dan statusnya belum disetujui.
+    // sudah diunggah isinya (akta/foto/kia) dan statusnya MENUNGGU.
     // Tanpa ini, menu Verifikasi Berkas menampilkan pendaftar yang belum
     // mengunggah apa pun sehingga tidak ada yang bisa diverifikasi.
     if (new URL(request.url).searchParams.get('perluVerifikasi') === '1') {
       conditions.push({
         berkasAnak: {
           some: {
-            statusVerifikasi: { not: 'DIVERIFIKASI' },
+            statusVerifikasi: 'MENUNGGU',
             OR: [{ akta: { not: null } }, { foto: { not: null } }, { kia: { not: null } }],
           },
         },
@@ -134,18 +136,52 @@ export async function PATCH(request: Request) {
         include: { anak: true },
       });
 
-      // Berkas yang disetujui hanya berarti "dokumen sah". Tagihan pendaftaran TIDAK
-      // diterbitkan di sini — penerbitannya menunggu keputusan penerimaan kepala sekolah
-      // (POST PATCH /api/pendaftaran). Orang tua diberi tahu agar menunggu keputusan.
+      // Verifikasi berkas sekaligus menjadi keputusan penerimaan siswa (alur 1 langkah)
       if (status === 'DIVERIFIKASI' && updatedBerkas.anak) {
+        const idAnak = updatedBerkas.anak.idAnak;
+        const deadline = hitungDeadline();
+
+        // 1. Langsung terima anak dan tetapkan batas bayar 2 minggu
+        await prisma.anak.update({
+          where: { idAnak },
+          data: {
+            deadlineBayar: deadline,
+            alasanPenolakan: null,
+          },
+        });
+
+        // 2. Pastikan rekening tabungan anak tersedia
+        await prisma.rekeningTabungan.upsert({
+          where: { idAnak },
+          update: {},
+          create: { idAnak, saldo: 0 },
+        });
+
+        // 3. Terbitkan / aktifkan tagihan biaya pendaftaran
+        await prisma.tagihan.updateMany({
+          where: { idAnak, jenis: 'PENDAFTARAN', status: 'DIBATALKAN' },
+          data: { status: 'BELUM_BAYAR' },
+        });
+        await buatTagihanPendaftaran(prisma, idAnak);
+
         try {
+          const deadlineStr = deadline.toLocaleDateString('id-ID', {
+            weekday: 'long',
+            day: 'numeric',
+            month: 'long',
+            year: 'numeric',
+          });
           await prisma.notifikasi.create({
             data: {
               idKeluarga: updatedBerkas.anak.idKeluarga,
-              tipe: 'TAGIHAN_BARU',
-              judul: 'Berkas Pendaftaran Disetujui Kepala Sekolah',
-              pesan: `Berkas pendaftaran untuk ${updatedBerkas.anak.nama} telah diperiksa dan dinyatakan lengkap. Menunggu keputusan penerimaan dari kepala sekolah sebelum biaya pendaftaran dapat dibayar.`,
-              dataReferensi: JSON.stringify({ jenis: 'BERKAS_DISETUJUI', idAnak: updatedBerkas.anak.idAnak }),
+              tipe: 'ANAK_DITERIMA',
+              judul: 'Berkas Disetujui & Calon Siswa Diterima',
+              pesan: `Alhamdulillah! Berkas persyaratan untuk ${updatedBerkas.anak.nama} telah diverifikasi lengkap dan ananda dinyatakan DITERIMA di TK Islam Nur Habib. Silakan selesaikan pembayaran biaya pendaftaran sebelum ${deadlineStr}.`,
+              dataReferensi: JSON.stringify({
+                jenis: 'BERKAS_DISETUJUI',
+                idAnak: updatedBerkas.anak.idAnak,
+                deadlineBayar: deadline.toISOString(),
+              }),
             },
           });
         } catch (e) {
@@ -153,19 +189,25 @@ export async function PATCH(request: Request) {
         }
       } else if (status === 'DITOLAK' && updatedBerkas.anak) {
         try {
-          if (catatanPenolakan) {
-            await prisma.anak.update({
-              where: { idAnak: updatedBerkas.anak.idAnak },
-              data: { alasanPenolakan: catatanPenolakan.trim() },
-            });
-          }
+          await prisma.anak.update({
+            where: { idAnak: updatedBerkas.anak.idAnak },
+            data: {
+              deadlineBayar: null,
+              alasanPenolakan: catatanPenolakan ? catatanPenolakan.trim() : 'Berkas persyaratan ditolak.',
+            },
+          });
+
           await prisma.notifikasi.create({
             data: {
               idKeluarga: updatedBerkas.anak.idKeluarga,
               tipe: 'ANAK_DITOLAK',
-              judul: 'Berkas Pendaftaran Ditolak Kepala Sekolah',
-              pesan: `Berkas pendaftaran untuk ${updatedBerkas.anak.nama} ditolak oleh Kepala Sekolah.${catatanPenolakan ? ` Alasan: ${catatanPenolakan.trim()}.` : ''} Silakan lengkapi atau perbaiki berkas pendaftaran Anda.`,
-              dataReferensi: JSON.stringify({ jenis: 'BERKAS_DITOLAK', idAnak: updatedBerkas.anak.idAnak, alasan: catatanPenolakan || '' }),
+              judul: 'Pendaftaran Ditolak Kepala Sekolah',
+              pesan: `Mohon maaf, pendaftaran untuk ${updatedBerkas.anak.nama} ditolak oleh Kepala Sekolah.${catatanPenolakan ? ` Alasan: ${catatanPenolakan.trim()}.` : ''}`,
+              dataReferensi: JSON.stringify({
+                jenis: 'BERKAS_DITOLAK',
+                idAnak: updatedBerkas.anak.idAnak,
+                alasan: catatanPenolakan || '',
+              }),
             },
           });
         } catch (e) {

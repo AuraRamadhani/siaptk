@@ -362,8 +362,10 @@ export default function PanelKelompok() {
       {(data?.belumKelompok.length ?? 0) > 0 && (
         <div className="bg-white rounded-3xl border border-amber-200 shadow-xs overflow-hidden">
           <div className="px-6 py-4 border-b border-amber-100 bg-amber-50">
-            <h3 className="text-sm font-bold text-amber-900">Belum Dikelompokkan</h3>
-            <p className="text-xs text-amber-700 mt-1">{data?.belumKelompok.length} siswa menunggu.</p>
+            <h3 className="text-sm font-bold text-amber-900">Siswa Aktif Belum Dikelompokkan</h3>
+            <p className="text-xs text-amber-700 mt-1">
+              {data?.belumKelompok.length} siswa resmi (sudah disetujui kepala sekolah &amp; lunas pendaftaran) yang belum masuk ke dalam rombel.
+            </p>
           </div>
           <ul className="divide-y divide-slate-100">
             {data?.belumKelompok.map((a) => (

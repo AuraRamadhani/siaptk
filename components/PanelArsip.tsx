@@ -271,7 +271,12 @@ export default function PanelArsip({
                   <th className="text-left px-3 py-3 font-semibold">Kelompok</th>
                   <th className="text-left px-3 py-3 font-semibold">Berkas Anak</th>
                   <th className="text-left px-3 py-3 font-semibold">Berkas Keluarga</th>
-                  <th className="text-right px-6 py-3 font-semibold">Status</th>
+                  <th className="text-right px-6 py-3 font-semibold">
+                    {mode === 'verifikasi_pendaftaran' ? 'Status Verifikasi' : 'Status Berkas'}
+                  </th>
+                  {mode !== 'verifikasi_pendaftaran' && (
+                    <th className="text-right px-6 py-3 font-semibold">Status Siswa</th>
+                  )}
                 </tr>
               </thead>
               <tbody>
@@ -410,35 +415,37 @@ export default function PanelArsip({
                           <span className="text-[10px] text-slate-400">Belum ada berkas</span>
                         )}
                       </td>
-                      <td className="px-6 py-3 text-right">
-                        <div className="flex flex-col items-end gap-1">
-                          <span
-                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
-                              a.status === 'AKTIF'
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : a.status === 'LULUS'
-                                  ? 'bg-sky-50 text-sky-700'
-                                  : a.status === 'BERHENTI' || a.status === 'PINDAH'
-                                    ? 'bg-rose-50 text-rose-700'
-                                    : 'bg-amber-50 text-amber-700'
-                            }`}
-                          >
-                            {LABEL_STATUS_ANAK[a.status] || a.status}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setModalStatus({ idAnak: a.idAnak, nama: a.nama, status: a.status });
-                              setStatusBaru(a.status === 'AKTIF' ? 'BERHENTI' : 'AKTIF');
-                              setAlasanStatus(a.alasanPenolakan || '');
-                              setGalatStatus('');
-                            }}
-                            className="text-[10px] font-semibold text-[#095c51] hover:underline cursor-pointer"
-                          >
-                            Ubah Status
-                          </button>
-                        </div>
-                      </td>
+                      {mode !== 'verifikasi_pendaftaran' && (
+                        <td className="px-6 py-3 text-right">
+                          <div className="flex flex-col items-end gap-1">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                                a.status === 'AKTIF'
+                                  ? 'bg-emerald-50 text-emerald-700'
+                                  : a.status === 'LULUS'
+                                    ? 'bg-sky-50 text-sky-700'
+                                    : a.status === 'BERHENTI' || a.status === 'PINDAH'
+                                      ? 'bg-rose-50 text-rose-700'
+                                      : 'bg-amber-50 text-amber-700'
+                              }`}
+                            >
+                              {LABEL_STATUS_ANAK[a.status] || a.status}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setModalStatus({ idAnak: a.idAnak, nama: a.nama, status: a.status });
+                                setStatusBaru(a.status === 'AKTIF' ? 'BERHENTI' : 'AKTIF');
+                                setAlasanStatus(a.alasanPenolakan || '');
+                                setGalatStatus('');
+                              }}
+                              className="text-[10px] font-semibold text-[#095c51] hover:underline cursor-pointer"
+                            >
+                              Ubah Status
+                            </button>
+                          </div>
+                        </td>
+                      )}
                     </tr>
                   );
                 })}

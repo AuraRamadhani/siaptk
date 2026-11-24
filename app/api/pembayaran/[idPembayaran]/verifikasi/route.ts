@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { sesiSekarang } from "@/lib/sesi";
+import { selesaikanDaftarUlang } from "@/lib/daftar-ulang";
 
 const PETUGAS = new Set(["BENDAHARA", "KEPALA_SEKOLAH"]);
 
@@ -64,7 +65,11 @@ export async function PATCH(
     const idTagihan = pembayaran.idTagihan;
     const namaAnak = pembayaran.tagihan.anak?.nama || 'Anak';
     const idKeluarga = pembayaran.tagihan.anak?.idKeluarga || '';
-    const jenisTagihan = pembayaran.tagihan.jenis === 'PENDAFTARAN' ? 'Biaya Pendaftaran' : `SPP Bulan ${pembayaran.tagihan.bulan || '-'}`;
+    const jenisTagihan = pembayaran.tagihan.jenis === 'PENDAFTARAN'
+      ? 'Biaya Pendaftaran'
+      : (pembayaran.tagihan.jenis as string) === 'DAFTAR_ULANG'
+      ? 'Daftar Ulang'
+      : `SPP Bulan ${pembayaran.tagihan.bulan || '-'}`;
     const nominal = Number(pembayaran.tagihan.nominal) - Number(pembayaran.tagihan.diskon);
 
     if (aksi === "verifikasi") {
@@ -118,6 +123,9 @@ export async function PATCH(
               dataReferensi: JSON.stringify({ idAnak: pembayaran.tagihan.idAnak, status: 'AKTIF' }),
             },
           });
+        }
+        if ((pembayaran.tagihan.jenis as string) === 'DAFTAR_ULANG') {
+          await selesaikanDaftarUlang(tx, idTagihan, sesi.nama);
         }
         await kirimNotifikasiPembayaran(tx, idKeluarga, namaAnak, jenisTagihan, nominal, 'LUNAS');
         return [pb];

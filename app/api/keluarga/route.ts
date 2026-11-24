@@ -4,7 +4,7 @@ import { writeFile } from 'fs/promises';
 import path from 'path';
 import { mkdirSync } from 'fs';
 import { sesiSekarang } from '@/lib/sesi';
-import { batalkanPendaftaranKedaluwarsa } from '@/lib/pendaftaran';
+import { batalkanPendaftaranKedaluwarsa, hitungDeadline } from '@/lib/pendaftaran';
 import { otomatisKelompokAnak } from '@/lib/kelompok';
 import { buatTagihanPendaftaran, pastikanTagihanSppBulanan, ambilTarifSpp } from '@/lib/tagihan';
 
@@ -95,9 +95,34 @@ export async function GET(request: Request) {
         const tarifAktif = await ambilTarifSpp(prisma);
 
         for (const a of keluarga.anak) {
-            // Tagihan pendaftaran TIDAK lagi diterbitkan karena berkas disetujui.
-            // Penerbitannya hanya lewat keputusan penerimaan kepala sekolah
-            // (PATCH /api/pendaftaran).
+            // Jika berkas pendaftaran calon siswa sudah disetujui Kepala Sekolah (atau ada pengecualian),
+            // pastikan deadline bayar & tagihan biaya pendaftaran otomatis terbit.
+            const berkasObj = Array.isArray(a.berkasAnak) ? a.berkasAnak[0] : a.berkasAnak;
+            const berkasDisetujui = berkasObj?.statusVerifikasi === 'DIVERIFIKASI' || Boolean(a.pengecualianBerkas);
+
+            if (a.status === 'PENDAFTAR' && berkasDisetujui) {
+                if (!a.deadlineBayar) {
+                    const dl = hitungDeadline(new Date());
+                    await prisma.anak.update({
+                        where: { idAnak: a.idAnak },
+                        data: { deadlineBayar: dl },
+                    });
+                    a.deadlineBayar = dl;
+                    perluMuatUlang = true;
+                }
+                if (!a.tagihan.some((t: any) => t.jenis === 'PENDAFTARAN')) {
+                    await buatTagihanPendaftaran(prisma, a.idAnak);
+                    perluMuatUlang = true;
+                }
+                if (!a.rekeningTabungan) {
+                    await prisma.rekeningTabungan.upsert({
+                        where: { idAnak: a.idAnak },
+                        update: {},
+                        create: { idAnak: a.idAnak, saldo: 0 },
+                    });
+                    perluMuatUlang = true;
+                }
+            }
 
             // Tagihan SPP bulanan HANYA boleh terbit jika pembayaran pendaftaran sudah diverifikasi LUNAS oleh Bendahara
             const tagihanPendaftaran = a.tagihan.find((t) => t.jenis === 'PENDAFTARAN');

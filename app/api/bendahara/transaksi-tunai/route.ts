@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { sesiSekarang } from '@/lib/sesi';
 import { NAMA_BULAN } from '@/lib/tagihan';
+import { selesaikanDaftarUlang } from '@/lib/daftar-ulang';
 
 const PETUGAS = new Set(['BENDAHARA', 'KEPALA_SEKOLAH', 'SUPER_ADMIN']);
 
@@ -94,7 +95,7 @@ export async function POST(request: Request) {
       );
     }
 
-    if (!['TABUNGAN', 'SPP', 'PENDAFTARAN'].includes(kategori)) {
+    if (!['TABUNGAN', 'SPP', 'PENDAFTARAN', 'DAFTAR_ULANG'].includes(kategori)) {
       return NextResponse.json({ success: false, error: 'Kategori transaksi tidak valid.' }, { status: 400 });
     }
 
@@ -104,6 +105,10 @@ export async function POST(request: Request) {
         keluarga: true,
         rekeningTabungan: true,
         tagihan: true,
+        riwayatKelompok: {
+          include: { kelompok: true, tahunAjaran: true },
+          orderBy: { tahunAjaran: { periode: 'desc' } },
+        },
       },
     });
 
@@ -327,6 +332,127 @@ export async function POST(request: Request) {
           idPembayaran: pembayaran.idPembayaran,
           nominal: nominalNumber,
           pesan: `Pembayaran tunai pendaftaran untuk ${anak.nama} sebesar Rp ${nominalNumber.toLocaleString('id-ID')} berhasil dicatat LUNAS. Status siswa aktif dan kuitansi langsung tersimpan di portal orang tua.`,
+        };
+      }
+
+      // 4. KATEGORI: PEMBAYARAN BIAYA DAFTAR ULANG
+      if (kategori === 'DAFTAR_ULANG') {
+        let tagihanTarget: any = null;
+        if (idTagihan) {
+          tagihanTarget = await tx.tagihan.findUnique({
+            where: { idTagihan },
+          });
+        }
+        if (!tagihanTarget) {
+          tagihanTarget = await tx.tagihan.findFirst({
+            where: {
+              idAnak: anak.idAnak,
+              jenis: 'DAFTAR_ULANG' as any,
+              status: { not: 'LUNAS' },
+            },
+          });
+        }
+
+        if (!tagihanTarget) {
+          // Jika belum ada tagihan terbit tapi bendahara menginput pelunasan daftar ulang onsite langsung
+          const kelList = await tx.kelompok.findMany({ orderBy: { usiaMin: 'asc' } });
+          const taList = await tx.tahunAjaran.findMany({ orderBy: { periode: 'desc' } });
+
+          const currGroup = anak.riwayatKelompok[0]?.kelompok?.nama || '';
+          if (currGroup.toLowerCase().includes('tk b') || currGroup.toLowerCase().includes('kelompok b')) {
+            throw new Error(`${anak.nama} sudah berada di kelompok tertinggi (TK B) dan tidak dapat daftar ulang lagi.`);
+          }
+
+          let kelompokTujuanId = body.idKelompokTujuan;
+          if (!kelompokTujuanId) {
+            if (currGroup.toLowerCase().includes('kb') || currGroup.toLowerCase().includes('bermain')) {
+              kelompokTujuanId = kelList.find((k: any) => k.nama.toLowerCase().includes('tk a'))?.idKelompok;
+            } else if (currGroup.toLowerCase().includes('tk a')) {
+              kelompokTujuanId = kelList.find((k: any) => k.nama.toLowerCase().includes('tk b'))?.idKelompok;
+            }
+            if (!kelompokTujuanId && kelList.length > 0) {
+              kelompokTujuanId = kelList[0].idKelompok;
+            }
+          }
+
+          const tahunAjaranId =
+            body.idTahunAjaran ||
+            taList.find((t: any) => t.statusAktif)?.idTahunAjaran ||
+            taList[0]?.idTahunAjaran;
+
+          // Buat tagihan DAFTAR_ULANG langsung berstatus LUNAS
+          tagihanTarget = await tx.tagihan.create({
+            data: {
+              idAnak: anak.idAnak,
+              jenis: 'DAFTAR_ULANG' as any,
+              nominal: nominalNumber,
+              diskon: 0,
+              status: 'LUNAS',
+            },
+          });
+
+          // Buat pengajuan daftar ulang berstatus LUNAS
+          if (kelompokTujuanId && tahunAjaranId) {
+            await tx.pengajuanLanjutKelompok.create({
+              data: {
+                idAnak: anak.idAnak,
+                idKelompokAsal: anak.riwayatKelompok[0]?.idKelompok || null,
+                idKelompokTujuan: kelompokTujuanId,
+                idTahunAjaran: tahunAjaranId,
+                idTagihan: tagihanTarget.idTagihan,
+                jalur: 'Onsite',
+                status: 'LUNAS',
+                diverifikasiOleh: namaPetugas,
+                tglVerifikasi: new Date(),
+                catatanOrangTua: 'Pendaftaran ulang onsite langsung di loket bendahara sekolah',
+              },
+            });
+
+            // Masukkan ke riwayat kelompok baru
+            const adaRiwayat = await tx.riwayatKelompok.findFirst({
+              where: {
+                idAnak: anak.idAnak,
+                idKelompok: kelompokTujuanId,
+                idTahunAjaran: tahunAjaranId,
+              },
+            });
+            if (!adaRiwayat) {
+              await tx.riwayatKelompok.create({
+                data: {
+                  idAnak: anak.idAnak,
+                  idKelompok: kelompokTujuanId,
+                  idTahunAjaran: tahunAjaranId,
+                },
+              });
+            }
+          }
+        } else {
+          // Update tagihan daftar ulang yang sudah ada menjadi LUNAS
+          await tx.tagihan.update({
+            where: { idTagihan: tagihanTarget.idTagihan },
+            data: { status: 'LUNAS', nominal: nominalNumber },
+          });
+        }
+
+        // Catat bukti pembayaran tunai
+        const pembayaran = await tx.pembayaran.create({
+          data: {
+            idTagihan: tagihanTarget.idTagihan,
+            metode: 'TUNAI',
+            diverifikasiOleh: namaPetugas,
+            catatanVerifikasi: keterangan?.trim() || 'Pembayaran tunai daftar ulang langsung di loket bendahara sekolah',
+          },
+        });
+
+        // Selesaikan daftar ulang & aktifkan kelompok baru
+        await selesaikanDaftarUlang(tx, tagihanTarget.idTagihan, namaPetugas);
+
+        return {
+          tipe: 'DAFTAR_ULANG',
+          idTagihan: tagihanTarget.idTagihan,
+          idPembayaran: pembayaran.idPembayaran,
+          nominal: nominalNumber,
+          pesan: `Pembayaran tunai daftar ulang untuk ${anak.nama} sebesar Rp ${nominalNumber.toLocaleString('id-ID')} berhasil dicatat LUNAS. Siswa resmi aktif di kelompok baru.`,
         };
       }
 

@@ -17,11 +17,24 @@ export async function GET() {
       return NextResponse.json({ success: false, error: 'Belum ada tahun ajaran aktif.' }, { status: 404 });
     }
 
+    // Pastikan calon siswa yang masih berstatus PENDAFTAR (belum di-acc / belum lunas pendaftaran)
+    // tidak dimasukkan ke dalam riwayat kelompok rombel.
+    await prisma.riwayatKelompok.deleteMany({
+      where: {
+        anak: {
+          status: 'PENDAFTAR',
+        },
+      },
+    });
+
     const kelompok = await prisma.kelompok.findMany({
       orderBy: { usiaMin: 'asc' },
       include: {
         riwayatKelompok: {
-          where: { idTahunAjaran: tahunAktif.idTahunAjaran },
+          where: {
+            idTahunAjaran: tahunAktif.idTahunAjaran,
+            anak: { status: 'AKTIF' },
+          },
           include: {
             anak: { include: { keluarga: { select: { namaAyah: true, namaIbu: true } } } },
           },
@@ -29,8 +42,11 @@ export async function GET() {
       },
     });
 
+    // Hanya siswa resmi yang sudah berstatus AKTIF (telah disetujui Kepala Sekolah & lunas pendaftaran)
+    // yang dapat dimasukkan ke dalam pengelompokan rombel.
     const belumKelompok = await prisma.anak.findMany({
       where: {
+        status: 'AKTIF',
         riwayatKelompok: { none: { idTahunAjaran: tahunAktif.idTahunAjaran } },
       },
       include: { keluarga: { select: { namaAyah: true, namaIbu: true } } },

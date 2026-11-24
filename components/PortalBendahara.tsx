@@ -21,9 +21,11 @@ import {
   CreditCard,
   Plus,
   Trash2,
+  GraduationCap,
 } from 'lucide-react';
 import PanelJadwal from '@/components/PanelJadwal';
 import PanelPendaftaranAdmin from '@/components/PanelPendaftaranAdmin';
+import PanelDaftarUlangBendahara from '@/components/PanelDaftarUlangBendahara';
 import { useToast } from '@/components/Toast';
 import KuitansiDigitalModal, { DataKuitansi } from '@/components/KuitansiDigitalModal';
 import { NAMA_BULAN } from '@/lib/tagihan';
@@ -124,6 +126,7 @@ const LABEL: Record<string, string> = { SETOR: 'Setoran', TARIK: 'Penarikan', BA
 type TabBendahara =
   | 'verifikasi'
   | 'tagihan'
+  | 'daftar_ulang'
   | 'penarikan'
   | 'jadwal'
   | 'onsite'
@@ -153,6 +156,13 @@ const TAB_BENDAHARA_CONFIG: {
     icon: Receipt,
     title: 'Verifikasi Pembayaran Tagihan',
     desc: 'Verifikasi pembayaran tagihan SPP bulanan atau biaya pendaftaran calon siswa.',
+  },
+  {
+    id: 'daftar_ulang',
+    label: 'Tagihan Daftar Ulang',
+    icon: Receipt,
+    title: 'Penerbitan Tagihan Daftar Ulang (Lanjut Kelompok)',
+    desc: 'Kelola tarif standar dinamis daftar ulang dan terbitkan tagihan pembayaran bagi siswa yang sudah disetujui lanjut kelompok oleh Kepala Sekolah.',
   },
   {
     id: 'penarikan',
@@ -254,8 +264,8 @@ export default function PortalBendahara({ namaBendahara }: PortalBendaharaProps 
   const halRekening = usePaginasi(rekening);
   const halAntrean = usePaginasi(antrean);
 
-  // State untuk Pencatatan Transaksi Tunai Langsung (SPP, Tabungan, Pendaftaran)
-  const [tunaiKategori, setTunaiKategori] = useState<'TABUNGAN' | 'SPP' | 'PENDAFTARAN'>('SPP');
+  // State untuk Pencatatan Transaksi Tunai Langsung (SPP, Tabungan, Pendaftaran, Daftar Ulang)
+  const [tunaiKategori, setTunaiKategori] = useState<'TABUNGAN' | 'SPP' | 'PENDAFTARAN' | 'DAFTAR_ULANG'>('SPP');
   const [daftarSiswaTunai, setDaftarSiswaTunai] = useState<any[]>([]);
   const [selectedTagihanSppId, setSelectedTagihanSppId] = useState<string>('');
   const [bulanSppTunai, setBulanSppTunai] = useState<number>(new Date().getMonth() + 1);
@@ -446,6 +456,22 @@ export default function PortalBendahara({ namaBendahara }: PortalBendaharaProps 
       if (res.success) {
         toast.success(res.message || 'Transaksi tunai berhasil disimpan.');
         setPesan(res.message);
+        const anakTerpilih = daftarSiswaTunai.find((s) => s.idAnak === idAnak);
+        if (res.data?.tipe === 'DAFTAR_ULANG' && anakTerpilih) {
+          setKuitansiAktif({
+            noKuitansi: `KWT/DU/${new Date().getFullYear()}/${(res.data.idTagihan || '').slice(-6).toUpperCase()}`,
+            tanggal: new Date().toLocaleDateString('id-ID', { dateStyle: 'long' }),
+            namaSiswa: anakTerpilih.nama,
+            kelompok: anakTerpilih.kelompok,
+            namaWali: anakTerpilih.namaOrangTua || null,
+            jenisPembayaran: 'Daftar Ulang Onsite (Lunas)',
+            periode: 'Tahun Ajaran Baru',
+            nominal: nom,
+            metodePembayaran: 'TUNAI (Loket Sekolah)',
+            status: 'LUNAS',
+            keterangan: keterangan || 'Pembayaran tunai daftar ulang kenaikan kelas',
+          });
+        }
         setNominal('');
         setKeterangan('');
         setSelectedTagihanSppId('');
@@ -883,6 +909,11 @@ export default function PortalBendahara({ namaBendahara }: PortalBendaharaProps 
             satuan="tagihan"
           />
         </div>
+      )}
+
+      {/* TAB: DAFTAR ULANG (LANJUT KELOMPOK) */}
+      {tab === 'daftar_ulang' && (
+        <PanelDaftarUlangBendahara onBukaKuitansi={(k) => setKuitansiAktif(k)} />
       )}
 
       {/* TAB: VERIFIKASI PENARIKAN */}
@@ -1591,7 +1622,7 @@ export default function PortalBendahara({ namaBendahara }: PortalBendaharaProps 
               {/* Pilihan Kategori Transaksi */}
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-slate-700">Pilih Jenis Transaksi Tunai *</label>
-                <div className="grid grid-cols-3 gap-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   <button
                     type="button"
                     onClick={() => {
@@ -1645,6 +1676,22 @@ export default function PortalBendahara({ namaBendahara }: PortalBendaharaProps 
                     <UserPlus className="w-4 h-4" />
                     <span>Biaya Pendaftaran</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTunaiKategori('DAFTAR_ULANG');
+                      setNominal('650000');
+                      setKeterangan('Pembayaran tunai daftar ulang kenaikan kelas di loket');
+                    }}
+                    className={`py-2.5 px-3 rounded-2xl border text-xs font-bold transition flex flex-col items-center gap-1 cursor-pointer ${
+                      tunaiKategori === 'DAFTAR_ULANG'
+                        ? 'bg-blue-50 border-blue-600 text-blue-800 shadow-xs'
+                        : 'border-slate-200 text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <GraduationCap className="w-4 h-4" />
+                    <span>Daftar Ulang (Rp650rb)</span>
+                  </button>
                 </div>
               </div>
 
@@ -1669,6 +1716,13 @@ export default function PortalBendahara({ namaBendahara }: PortalBendaharaProps 
                         }
                       } else if (tunaiKategori === 'PENDAFTARAN') {
                         setNominal('1570000');
+                      } else if (tunaiKategori === 'DAFTAR_ULANG') {
+                        const unDu = selected.tagihan?.filter((t: any) => t.jenis === 'DAFTAR_ULANG' && t.status !== 'LUNAS') || [];
+                        if (unDu.length > 0) {
+                          setNominal(String(unDu[0].nominal));
+                        } else {
+                          setNominal('650000');
+                        }
                       } else if (tunaiKategori === 'TABUNGAN') {
                         setNominal('50000');
                       }
@@ -1750,6 +1804,16 @@ export default function PortalBendahara({ namaBendahara }: PortalBendaharaProps 
                 </div>
               )}
 
+              {/* Sub-info jika Daftar Ulang */}
+              {tunaiKategori === 'DAFTAR_ULANG' && (
+                <div className="p-3.5 bg-blue-50/70 rounded-2xl border border-blue-200 space-y-1 text-xs">
+                  <div className="font-bold text-blue-900">Biaya Daftar Ulang (Kenaikan Kelompok):</div>
+                  <div className="text-[11px] text-blue-800">
+                    Biaya daftar ulang standar: Rp 650.000. Pembayaran tunai ini langsung tercatat LUNAS, mengaktifkan kelompok baru siswa, dan kuitansi otomatis tersimpan di portal orang tua.
+                  </div>
+                </div>
+              )}
+
               {/* Sub-info jika Tabungan */}
               {tunaiKategori === 'TABUNGAN' && (
                 <div className="p-3.5 bg-teal-50/70 rounded-2xl border border-teal-200 space-y-1 text-xs">
@@ -1787,6 +1851,8 @@ export default function PortalBendahara({ namaBendahara }: PortalBendaharaProps 
                         ? 'Pembayaran SPP tunai di loket'
                         : tunaiKategori === 'PENDAFTARAN'
                         ? 'Pembayaran pendaftaran tunai'
+                        : tunaiKategori === 'DAFTAR_ULANG'
+                        ? 'Pembayaran tunai daftar ulang kenaikan kelas'
                         : 'Setoran tabungan tunai di kantor'
                     }
                     className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-xs focus:outline-[#095c51]"
@@ -1808,6 +1874,8 @@ export default function PortalBendahara({ namaBendahara }: PortalBendaharaProps 
                       ? 'Simpan Pembayaran SPP Tunai'
                       : tunaiKategori === 'PENDAFTARAN'
                       ? 'Simpan Pembayaran Pendaftaran Tunai'
+                      : tunaiKategori === 'DAFTAR_ULANG'
+                      ? 'Simpan Pembayaran Daftar Ulang (Rp650rb)'
                       : 'Simpan Setoran Tabungan Tunai'}
                   </span>
                 </button>

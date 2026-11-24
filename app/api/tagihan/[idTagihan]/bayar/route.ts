@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import type { StatusTagihan, MetodePembayaran } from "@/app/generated/prisma/client";
 import type { Prisma } from "@/app/generated/prisma/client";
 import { sesiSekarang } from "@/lib/sesi";
+import { selesaikanDaftarUlang } from "@/lib/daftar-ulang";
 import { writeFile } from "fs/promises";
 import path from "path";
 import { mkdirSync } from "fs";
@@ -163,7 +164,11 @@ export async function POST(
 
     const namaAnak = tagihan.anak?.nama || 'Anak';
     const idKeluarga = tagihan.anak?.idKeluarga || '';
-    const jenisTagihan = tagihan.jenis === 'PENDAFTARAN' ? 'Biaya Pendaftaran' : `SPP Bulan ${tagihan.bulan || '-'}`;
+    const jenisTagihan = tagihan.jenis === 'PENDAFTARAN'
+      ? 'Biaya Pendaftaran'
+      : (tagihan.jenis as string) === 'DAFTAR_ULANG'
+      ? 'Daftar Ulang'
+      : `SPP Bulan ${tagihan.bulan || '-'}`;
     const totalBayar = Number(tagihan.nominal) - Number(tagihan.diskon);
 
     if (metodeSah === "TRANSFER") {
@@ -213,6 +218,10 @@ export async function POST(
         }),
       ]);
 
+      if ((tagihan.jenis as string) === "DAFTAR_ULANG") {
+        await selesaikanDaftarUlang(prisma, idTagihan, sesi.nama);
+      }
+
       await kirimNotifikasiPembayaran(prisma, idKeluarga, namaAnak, jenisTagihan, totalBayar, 'LUNAS');
 
       return NextResponse.json({ success: true, data: pembayaran }, { status: 201 });
@@ -234,6 +243,9 @@ export async function POST(
       if (newStatus === "MENUNGGU_VERIFIKASI") {
         await kirimNotifikasiPembayaran(tx, idKeluarga, namaAnak, jenisTagihan, totalBayar, 'MENUNGGU_VERIFIKASI');
       } else if (newStatus === "LUNAS") {
+        if ((tagihan.jenis as string) === "DAFTAR_ULANG") {
+          await selesaikanDaftarUlang(tx, idTagihan, sesi.nama);
+        }
         await kirimNotifikasiPembayaran(tx, idKeluarga, namaAnak, jenisTagihan, totalBayar, 'LUNAS');
       }
 

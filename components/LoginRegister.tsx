@@ -250,10 +250,10 @@ export default function LoginRegister({
                             <form onSubmit={handleLoginSubmit} className="space-y-5">
                                 <div>
                                     <label className="block text-xs md:text-sm font-semibold text-slate-700 mb-2">
-                                        Email atau Nomor WhatsApp
+                                        {peranKode === 'ORANG_TUA' ? 'Email atau Nomor WhatsApp' : 'Email'}
                                     </label>
                                     <input
-                                        type="text"
+                                        type={peranKode === 'ORANG_TUA' ? 'text' : 'email'}
                                         value={inputEmail}
                                         onChange={(e) => setInputEmail(e.target.value)}
                                         placeholder="nama@email.com"
